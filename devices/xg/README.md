@@ -43,7 +43,7 @@ Checklist: complete
 4. Writes 0x8800 to window+0x8003c0 (`HH_VC_ADDRESS`) and reads window+0x8003d0 (`HH_VC_DATA`) (**established**; the names are from `HIP.h`).
 5. Calls `kona_reset_adaptor` (below) when the kernel textport is not active (the word `ktport_active`, read through the global pointer, is zero); the reset reports the errors itself. With the textport active it skips the reset and calls `kona_report_errs` alone (**established**, `kona_attach` 0x1124-0x1138 and the relocation on that load).
 6. Reads XG window+0x04 and stores its bits 28-31 at `P+2196`; reads XG window+0x64, takes bits 3-5 (default 8 when zero; a nonzero field is read once more and the second value is used) and stores them shifted left by 15 at `P+2312`.
-7. Writes 0x0b00 to `HH_VC_ADDRESS` again, reads `HH_VC_DATA`, and classes the pipe: bit 10 of this second read set means Reality, else bits 1:0 of the step 4 read (1 InfiniteReality3, 2 InfiniteReality4), else a `strncmp` of the one-wire text against `GE16-`, then the matching name comparison, `kona_extract_nic_info`, `kona_init_board_mapping` and `kona_inventory_board` (**established**, instruction-level read in [the products page](../../platforms/ir/ir2e-ir3-products.md), Q5).
+7. Writes 0x0b00 to `HH_VC_ADDRESS` again, reads `HH_VC_DATA`, and classes the pipe: bit 10 of this second read set means Reality, else bits 1:0 of the step 4 read (1 InfiniteReality3, 2 InfiniteReality4), else a search of the whole one-wire text for `GE16-` ([the test](#the-ge16--test)), then the matching name comparison, `kona_extract_nic_info`, `kona_init_board_mapping` and `kona_inventory_board` (**established**, instruction-level read in [the products page](../../platforms/ir/ir2e-ir3-products.md), Q5).
 
 **Unknown:** what the video-controller indirect register (`HH_VC_ADDRESS` 0x8800 and 0x0b00) returns, and why the two bits and bit 10 carry a product code. *Test that would settle it:* a trace of the two attach-time reads on a live pipe of each product (IR2, IR3, IR4), or the frame-manager chip's decode table; the required values per product are in [ir2e-ir3-products.md](../../platforms/ir/ir2e-ir3-products.md) (Q5). The shipped binaries do not answer it: the kernel only consumes the bits.
 
@@ -156,7 +156,38 @@ The parser matches the labels `Revision`, `Capability`, `Variety`, `Laser`, `Par
 
 **The diagnostic's reader of 0x9c.** **Established** (`usr/diags/IR/bin/irsaudit`, 6.5.30m, n32). `TEST_nicprobe` (0x10042548) calls `klcfg_get_nic_info` (0x1007c2c8) with the register offset 0x9c (call at 0x100425c4). That routine adds the offset and 0xc000 (the privileged user-window alias of window offset 0, [kernel.md](../../software/kernel/kernel.md#what-a-process-maps)) to a mapped base kept at offset 6968 of the program's `KONAINFO` record, and passes the address with the access routine `nic_access_mcr32` (0x1007bb74) to `nic_info_get` (0x1007c234). That sets up a descriptor with `nic_setup` (0x1007af50), whose first step is the presence pulse, and then loops over ROM numbers with `nic_next` (0x1007af98) and reads their pages. `nic_access_mcr32(register, pulse, sample, delay)` stores `(pulse << 10) | (sample << 2)`, polls the register until bit 1 is set, sleeps `delay` and returns bit 0 of the value it read: the layout of the PROM's accessor and of kpm's `XG_NIC` row, from a third source. The slot values the program passes (0x1007abc0-0x1007ac14) as (pulse, sample, delay) are presence (520, 65, 500), write 1 (6, 110, 0), write 0 (80, 30, 0) and read (6, 13, 100). All four equal the PROM's: its write-1 slot is (6, 110) and its read slot is issued by the routine at `0x1fc1acec` with the same (6, 13, 100) as here (**established**, PROM disassembly; [below](#what-the-proms-do-to-the-widget)). So the kernel and the diagnostic both use 0x9c and the PROM uses 0x98.
 
-**Inferred. Unverified.** The kernel's one-wire object that `nic_vertex_info_set` belongs to is linked into the IRIX kernel image, which is not held under `root/`, so it could not be re-read. Its routine names (`nic_info_get`, `nic_setup`, `nic_presence`, `nic_read_mfg`, `nic_match_rom`) match the diagnostic's, and the Origami reading of it gives the same presence triple and the same write and read slot numbers, so the kernel most likely runs the same code over the same register. What is **established** here is the call: `kona_attach` passes the mapped base plus 0x9c (`kona_edtinit_hip2.o` +0x1028-0x1034, 156 added in the delay slot), `nic_xg_vertex_info` (+0x5ec-0x608) forwards it unchanged with the pipe state and the pointer to `nic_access_mcr32` (the `.srdata` relocation at +0x10), and the value `nic_vertex_info_set` returns is the serial-number text that attach scans for a `G` and compares with "GE16-" before handing it to `kona_extract_nic_info` (+0x1038, +0x11c0-0x1240); the kernel does use the result.
+**The kernel runs IRIX's generic one-wire reader over 0x9c.** **Established** (the 6.5.30m IP27 `/unix`, SHA-256 `567474674eaa83d36431e70f079a35819d0bc3ce1d4b4a2758b8e891b5acc463`; kernel addresses below are in it). `kona_attach` passes the mapped base plus 0x9c (0xc0000000003a6968) to `nic_xg_vertex_info` (0xc0000000003a5f24), which calls `nic_vertex_info_set` (0xc00000000006a388) with `nic_access_mcr32` (0xc000000000069d24) as the access routine. That calls `nic_info_get` (0xc00000000006a304), which loops over `nic_mfg_next` (0xc000000000069e64) for every part on the chain and appends each part's text to one string. `nic_access_mcr32` stores `(pulse << 10) | (sample << 2)`, polls bit 1 with no limit, calls `us_delay(delay)` and returns bit 0. The presence, write and read slots (0xc000000000068da8 to 0xc000000000068e18) are those of the diagnostic. `kona_attach` uses the returned string (below).
+
+### Memory read and record layout
+
+**Established** (same kernel: `nic_next` 0xc000000000069128, `nic_match_rom` 0xc0000000000692b8, `nic_read_one_page` 0xc0000000000693f4, `nic_read_mfg` 0xc000000000069584). These are what the software sends and expects; no part was read.
+
+1. ROMs are found with Search ROM (0xF0) and checked with CRC-8. Only family codes 0x0B and 0x09 are read.
+2. For family 0x0B, the reader first sends reset, Match ROM (0x55) and the 8 ROM bytes, then Read Status (0xAA) with address bytes 0x00, 0x01. It reads eight groups of 8 bytes and a CRC-16, a 64-entry page redirection map. A bad CRC-16 here gives the text `NIC: data not available;`. While entry `page` is not 0xFF, the page is replaced by the inverted entry.
+3. Each page read is reset, Match ROM, the ROM bytes, **Read Memory (0xF0)**, the address `page * 32` low byte then high byte, and 32 data bytes. Family 0x09 has no status read and takes one extra byte, discarded, before the data.
+4. Pages 0 and 1 are read. The CRC-16 (polynomial 0xA001 reflected, start 0) over all 32 bytes must leave 0xB001, so bytes 30 and 31 are the check. For family 0x09 a failure stops the decode. For family 0x0B `nic_read_mfg` returns early only on a negative code, which `nic_access_mcr32` never produces, so a bad page CRC is ignored and the text is built from the bytes read.
+
+| Field | Address in the part (page 0 is 0x00, page 1 is 0x20) | Length |
+|---|---|---|
+| format byte, must be 0x01 | 0x00 | 1 |
+| `Serial` | 0x01 | 10 |
+| `Part`, the part-number string | 0x0B to 0x1D, continuing at 0x20 to 0x25 | 19 + 6 |
+| `Revision` | 0x26 | 4 |
+| `Group` | 0x2A | 1, printed as hex |
+| `Capability` | 0x2B | 4, printed as hex |
+| `Variety` | 0x2F | 1, printed as hex |
+| `Name` | 0x30 | 14 |
+| CRC-16 | 0x3E | 2 |
+
+The text for one part is `Part:..;Name:..;Serial:..;Revision:..;Group:..;Capability:..;Variety:..;Laser:..;`, where `Laser` is the six ROM serial bytes in hex, most significant first. In the four string fields spaces and 0xFF are dropped, `:` and `;` become `?`, other unprintable bytes become `.`, and an empty field becomes one space. A format byte other than 1 gives `NIC: page A data not available` in place of the fields.
+
+### The `GE16-` test
+
+**Established** (`kona_attach`, 0xc0000000003a6b08 to 0xc0000000003a6b60; the string is at 0xc000000000400408). The test runs only if the video-controller reads named none of Reality, InfiniteReality3 or InfiniteReality4 ([step 7 of attach](#attach-kona_attach)). It walks the whole returned string, and at each `G` calls `strncmp(there, "GE16-", 5)`. A match stores board set 4 (type 20, InfiniteReality2E); no match stores set 1 (type 18, InfiniteReality2).
+
+It looks at no field and no offset. **Inferred:** what matches is the geometry board's `Name` (`GE16-4` in published `gfxinfo` prints), not its `Part` number, so a driver that reproduces the test should search the names, not the part numbers. An InfiniteReality3 pipe also carries a GE16-4 and is told apart earlier by the video-controller read. The part numbers seen per generation are in [board-parts-by-generation.md](../../platforms/ir/board-parts-by-generation.md#parts-by-generation).
+
+**Unknown:** which family code the GE board's part has, and the bytes it holds. No shipped software or published source states them (routes tried: this kernel's reader, `irsaudit`, the node PROM's reader).
 
 ## What the PROMs do to the widget
 
