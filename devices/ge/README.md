@@ -4,7 +4,7 @@ What the ARM firmware (`arm1.u`, IRIX 6.5.30m, [software/ucode/arm1_firmware.md]
 
 The graded register map is in [registers.toml](registers.toml), with the generated page [registers.md](registers.md).
 
-Also known as: geometry engine, GE, GE11 (the name the software keeps for the engine chip), geometry distributor (GED, `ged1b.u`), the geometry board (GE14-4 on InfiniteReality2, GE16-4 on later pipes, `hinv -m`), the engine program (`ge11.u`, `ge.u`, `ge.hex`, `ge_symbols`), the engine dispatch table (`geif.u`, `gepc`), the engine handlers (`mgeb_`, `mges_`, `mgesi_`, `mgebi_` labels), `HA_GE11_CTRL` and the `GE11_*` register names in `kpm`, `gfxinfo`'s "4 GEs (of 4), occmask". Reset, byte order, errors, timing, revisions, workarounds and board wiring are in [behaviour.md](behaviour.md); the arithmetic and the vertex-path algorithms in [algorithms.md](algorithms.md).
+Also known as: geometry engine, GE, GE11 (the name the software keeps for the engine chip), geometry distributor (GED, `ged1b.u`), its engine pointer (`IncrGEDPtr`, the 0x2bad2dad filler word), the geometry board (GE14-4 on InfiniteReality2, GE16-4 on later pipes, `hinv -m`), the engine program (`ge11.u`, `ge.u`, `ge.hex`, `ge_symbols`), the engine dispatch table (`geif.u`, `gepc`), the engine handlers (`mgeb_`, `mges_`, `mgesi_`, `mgebi_` labels), `HA_GE11_CTRL` and the `GE11_*` register names in `kpm`, `gfxinfo`'s "4 GEs (of 4), occmask". Reset, byte order, errors, timing, revisions, workarounds and board wiring are in [behaviour.md](behaviour.md); the arithmetic and the vertex-path algorithms in [algorithms.md](algorithms.md).
 
 Of the 206 host tokens the host interface routes without ARM code, [ge-routed-tokens.md](ge-routed-tokens.md) decodes the families one per row and lists the rest with their map-word fields. Of the 306 ARM-run tokens, [ge-arm-tokens.md](ge-arm-tokens.md) reads 36 one by one; the others are in [arm1_handlers.tsv](../../software/ucode/arm1_handlers.tsv) and [arm1_functions.md](../../software/ucode/arm1_functions.md). The 89 register-shadow rows of the command-name table are in [ge-shadow-words.md](ge-shadow-words.md).
 
@@ -22,7 +22,11 @@ Of the 206 host tokens the host interface routes without ARM code, [ge-routed-to
 | 6 | for each engine i of n present: engine operand port r9 + 0x474 = n << 8 \| i \| (physical number of engine (i + 1) mod n) << 18, then the `gepc[224]` handler (`mgesi_SetGeId`) |
 | 7 | 0x221 = 0; `check_pipe_sync` once per engine; the table loaders |
 
-A routed word 0x58400800 with payload 0x2bad2dad is also sent in step 2 after the five mask loads, and in step 5 between the single-bit loads and the full-mask loads (`arm1.u` 0x0c003370 and 0x0c003634). **Inferred:** it is the one-word step `IncrGEDPtr` repeats: it moves the distributor's engine pointer on by one and names no handler ([entry bits](ge-routed-tokens.md#where-hp_x_data1-to-hp_x_data10-go)), so no register is written and nothing reads the payload as a command. In step 5 the mask then holds only the first physical engine, so that engine takes the word. **Unknown:** which engine takes the step-2 word, sent with the full mask; it depends on where the pointer stands after the mask load. A published distributor description or a scan capture would settle it. **Inferred:** step 5 restricts distribution to the first engine while it is identified, and step 6 gives each engine its logical number i, the engine count, and the physical number of its ring neighbour.
+A routed word 0x58400800 with payload 0x2bad2dad is also sent in step 2 after the five mask loads, and in step 5 between the single-bit loads and the full-mask loads (`arm1.u` 0x0c003370 and 0x0c003634). **Inferred:** it is the one-word step `IncrGEDPtr` repeats: it moves the distributor's engine pointer on by one and names no handler ([entry bits](ge-routed-tokens.md#where-hp_x_data1-to-hp_x_data10-go)), so no register is written and nothing reads the payload as a command.
+
+**Inferred:** step 5 parks the pointer on the first physical engine (block +0x64), because the mask then holds no other. Step 6, which gives each engine its logical number i, the engine count and the physical number of its ring neighbour, depends on that: with 0x221 = 1 the pointer moves after every command, so the i-th `mgesi_SetGeId` reaches the i-th engine counted from there, which is the order its operand's ring neighbour assumes. The filler is also not left queued as an operand: `mgesi_SetGeId` reads one operand as the engine number (`ge.u` 0xf438), and a queued filler would be read in its place on the first engine.
+
+Which engine takes the step-2 word, sent with the full mask: **unknown: no shipped software or published source depends on it**. Nothing in `arm1.u` says where the pointer stands after the distributor program load and the mask writes, the engine program is not downloaded until step 3, and step 5 parks the pointer before the first command that depends on its position. Routes tried: every writer of 0x58400800 in `arm1.u` (`init_ge` twice, `IncrGEDPtr` 0x0c03289c, `SetupGE_PerRect` 0x0c031bc4), the diagnostic's host-side copy of this sequence (`irsaudit` 0x10039b8c-0x10039fb4, which makes both writes) and `tport.bin`'s copy (+0x21f0). What would settle it: a description of the distributor's engine pointer, or a scan capture.
 
 **Inferred:** the two descriptors are an address port and a data port in the distributor's register space, since they are written beside the distributor's own tables (descriptors 0x42..., 0x44... and 0x46...), and a read path is not used at start-up.
 
@@ -79,7 +83,7 @@ The `MEM_SWAPIN` and `MEM_SWAPOUT` trailing word 0x102 is the same kind of host-
 
 **Established** (`ge.u`, [ctx_deact.S listing](../../software/ucode/ge_listing/ctx_deact.S.lst)). Code 0x101, context deactivate done, has no ARM sender. The engine program's `mges_ContextDeactFinish`, the slot `arm_context_deactivate` sends last, loads the constant 0x101 at 0x6831. That load sits among raster-bus writes to 0x463 and 0x462, the second output-DMA channel's length registers ([rm page](../rm/README.md#host-interface-registers-on-the-raster-bus)). **Established** (the 0x1f5 store path, read word by word, 0x6815-0x6849): the routine stages raster-bus register numbers in engine words 8 + 1 to 8 + 9 (for example 0x476 at 8 + 7, and the constant 0x101 at 8 + 9 at 0x6831), then at 0x6834 and 0x6836 sends the staged 0x476 on output port 0x1f7 and the staged 0x101 on 0x1f5, the pair a register write uses ([rm page](../rm/README.md#bus-modes-2-and-3)). Index 0x476 is the second output-DMA channel's data port, so the engines write the 0x101 record themselves through that channel, after setting its length (0x462, 0x463) and address (0x460, 0x461), when the save is finished.
 
-Code 0, a text print request, has no writer found in `arm1.u` or `ge.u`: no `start_kcomm` caller passes it, and `finish_kcomm` has only the four callers above. unknown: no shipped software or published source depends on which pipe program sends it beyond the kernel's print handler. Routes tried: the callers of `start_kcomm` and `finish_kcomm` in `arm1.u` and the search of `ge.u` described above. What would settle it: an event-page capture from a pipe that prints, or a sender found in the display-generator or textport programs, which this search did not cover.
+Code 0, a text print request, has no writer found in `arm1.u` or `ge.u`: no `start_kcomm` caller passes it, and `finish_kcomm` has only the four callers above. unknown: no shipped software or published source depends on which pipe program sends it beyond the kernel's print handler. Routes tried: the callers of `start_kcomm` and `finish_kcomm` in `arm1.u`, the search of `ge.u` described above, and the textport image `tport.bin`, which has no counterpart of either routine (its stream at `tport.bin` +0x11d88 returns reply data, and its own messages to the host go through the host interrupt word). What would settle it: an event-page capture from a pipe that prints.
 
 ### What the engine does between a kick and the completion event
 
@@ -371,7 +375,23 @@ Checklist: complete
 
 ## Cold read
 
-Last read at e67353d017f2 on 2026-12-24: 8 gaps fixed, 10 hardware-only, 8 model approximations listed below. Partial: which engine takes the 0x2bad2dad word sent after the first mask load at start-up; what command bits 31-29 of the vertex flag word hold on the later vertices of a strip or quad strip.
+Last read at ee07c74555e6 on 2026-12-28, with QEMU b77f03453484 and its `sgi-kona` engine at iris 2ae6ead2513c: 3 gaps fixed, 11 hardware-only, 8 model approximations. No other gap remains.
+
+Hardware-only, or needing a publication that is not held:
+
+- Whether a higher board position code means a newer geometry board.
+- Which engine takes the step-2 0x2bad2dad word.
+- Engine register and memory state after reset, and register reset values ([Reset values](behaviour.md#reset-values)).
+- The data of the DMA start writes and the DMA status bits no software reads ([The DMA registers' bits](#the-dma-registers-bits)).
+- Which pipe program sends event code 0.
+- The sustained pixel download and draw rate.
+- Whether depth texels in format id 13 are stored like luminance texels.
+- The third word of a context-image record, and unused pass-through counter flag combinations.
+- Whether an engine flag stalls the engine, GE14 against GE16 clocks and registers, silicon errata, and whether a two-engine board shipped ([behaviour.md](behaviour.md#error-behaviour)).
+- Float-to-integer rounding, the NaN clamp and the signed integer multiply, and the tie rule of the add that rounds window x and y ([algorithms.md](algorithms.md#pixel-formats-and-numeric-conventions)). The diagnostic's single add lands on a half step and returns the even, lower neighbour (0x454004ea), which ties-to-even and truncation both give.
+- Command bits 31-29 of the vertex flag word on later strip and quad-strip vertices ([algorithms.md](algorithms.md#vertex-path-algorithms)). Every `WriteCram` and `XWriteCram` call in `arm1.u` starts at engine control address 0x112 or above, or writes one word at 0xd or 0xe, so the ARM loads no table for slots 0xc9-0xd9; `ptagBig` and `ttagBig` go to 0x166 for pixel output only; and the netlists held are board nets with no chip internals. An implementer draws each strip triangle under the GL rule.
+
+Where `sgi-kona` differs from this page:
 
 - No geometry engine is emulated: `sgi-kona` decodes tokens and draws with its own arithmetic.
 - Window x and y round to 1/256 with ties to even; the tie rule is unknown here ([algorithms.md](algorithms.md#vertex-path-algorithms)). The model's manual page also calls the 49152.0 step a subtract where the listing word is an add.
