@@ -64,7 +64,7 @@
  * XG +0x4 is the generic widget identification word: revision in bits 28-31, part number 0xc102,
  * manufacturer 0x2aa. Established: `kona_attach` in kona_edtinit_hip2.o reads it at +0x268 and keeps
  * the revision at pipe state +2196, which `KONAprivate` copies into the configuration record at
- * +0x4e8; the part and manufacturer are the pair `kona_init` registers the driver for (at +0x84). */
+ * +260; the part and manufacturer are the pair `kona_init` registers the driver for (at +0x84). */
 #define KONA_XG_REG_WIDGET_ID       0x04    /* generic; attach keeps bits 31-28, the widget revision */
 #define   KONA_XG_WID_REV(v)            (((v) >> 28) & 0xf)
 #define   KONA_XG_WID_PART(v)           (((v) >> 12) & 0xffff)  /* 0xc102 */

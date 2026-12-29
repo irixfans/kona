@@ -132,7 +132,7 @@ The reset treats a sampled 0 as presence and 1 as nobody home (`0x1fc1ad70`). An
 | `0x1fc05b54` | 64-bit `sd`/`ld`, keeps other bits through `0x1fc5a908` | `0x1fcdd688` |
 | `0x1fc0671c` | 64-bit `sd`/`ld`, same shape as the one above | `0x1fcdd718` |
 
-**Unknown.** Which family byte an XG presents. The firmware dispatches on it, and an XG's value is not in any shipped software held here. *What would settle it:* the family code a published `gfxinfo -vv` print gives for a pipe's records ([README](README.md#serial-number-records-on-the-one-wire-port)), or a read of the part's ROM on a pipe.
+**Established** (published). The one-wire parts of real pipes are family 0x0B, so they take the memory-read path ([family code](README.md#serial-number-records-on-the-one-wire-port)).
 
 ## What the PROM needs to make a pipe's record
 
