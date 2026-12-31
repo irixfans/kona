@@ -17,7 +17,7 @@ So there is one option board, the TVO, and two uses of it. "HD GVO" is the TVO w
 
 - **Identity word (established, [setup-tools.md](../../software/userland/setup-tools.md), [ir2e-ir3-products.md](../../platforms/ir/ir2e-ir3-products.md)).** Bits 21-19 of the display board's identity word are 3 for a TVO (6 GVO, 7 none). `f9191002` is an example value from an unnamed capture; the bits 21-19 decode is established. The channel count is bits 18-16 plus one: 2.
 - **Option mask (established).** `dgGetBoardConfig` turns type 3 into the option mask 0x40 (request 18), the mask the X module sees; it is a different mask from the 0x7e of the firmware table below; the X module logs it as "opt mask". In the X module's per-screen record builder (`konal.so` 0x1474490, [README](README.md#where-the-records-channel-count-and-option-type-come-from)) mask 0x40 adds one channel whose physical id is 0x5e.
-- **Firmware table (established; decoded again here from `arm1.u` file offset 0x41618, 17 entries of four big-endian words: id, board-type mask, board type, flags).** The entries for board type 3 are ids 0x5e, 0x5f and 0x60, board-type mask 0x7e (the set of board types, bits 1 to 6, that may carry the id; unrelated to the option mask 0x40 above), flags 0. The comparison entries: ids 0x1e, 0x1f, 0x20 are type 2 (flags bit 31), 0x2e to 0x31 type 1, 0xc9, 0xca and 0xd9 type 5, 0xc6, 0xc7 and 0xe6 type 6 (flags 0xc0000000), 0xde type 4. So the TVO has three video-output chips, ids 0x5e, 0x5f and 0x60, whose register blocks are at bus 0x200 + 0x100 x id, that is 0x5e00, 0x5f00 and 0x6000 ([VOC registers](README.md#voc-registers)). This answers the earlier open item of which option board the id group 0x5e-0x60 belongs to: it is the TVO, by its board type 3, by `dgMakeTvoFetal` (below) and by `dgConfigureHDGVO` being called for channel 0x5e.
+- **Firmware table (established; decoded again here from `arm1.u` file offset 0x41618, 17 entries of four big-endian words: id, board-type mask, board type, flags).** The entries for board type 3 are ids 0x5e, 0x5f and 0x60, board-type mask 0x7e (the set of board types, bits 1 to 6, that may carry the id; unrelated to the option mask 0x40 above), flags 0. The comparison entries: ids 0x1e, 0x1f, 0x20 are type 2 (flags bit 31), 0x2e to 0x31 type 1, 0xc9, 0xca and 0xd9 type 5, 0xc6, 0xc7 and 0xe6 type 6 (flags 0xc0000000), 0xde type 4. So the TVO has three video-output ids, 0x5e, 0x5f and 0x60 (0x60 is the one the firmware writes for both of 0x5e's [enable registers](#8-the-channel-and-the-requests-about-it)), whose register blocks are at bus 0x200 + 0x100 x id, that is 0x5e00, 0x5f00 and 0x6000 ([VOC registers](README.md#voc-registers)). This answers the earlier open item of which option board the id group 0x5e-0x60 belongs to: it is the TVO, by its board type 3, by `dgMakeTvoFetal` (below) and by `dgConfigureHDGVO` being called for channel 0x5e.
 - **What `gfxinfo` reads (established).** Only the configuration record, offsets +0 and +24. It prints "TVO option detected" when the word at +0 (board set) is nonzero and the word at +24 is 3 (`usr/gfx/gfxinit` 6.5.30m, the program `gfxinfo` links to: test at 0x1000a538-0x1000a560, print call at 0x1000a880-0x1000a888, string at 0x10021778). The breakout box takes no part, and neither does a one-wire record or a display-bus read at report time. The record reaches it this way:
   1. `dg_board_id` reads the display board's identity word over scan chain 0, and `init_config` stores it at +0x344 of the firmware's block at 0x04067edc and its bits 21-19 at +0x18, record offset 24 (`arm1.u` 0x0c01dd28-0x0c01dd54).
   2. `dgUpdateConfigInfo` (0x0c00d51c) turns the type into option mask 0x40 (`dgGetBoardConfig` 0x0c00d2dc) and writes checker type 2 at +0x4c, record offset 76 ([where they come from](README.md#where-the-records-channel-count-and-option-type-come-from)). `gfxinfo` does not read this word; the X module's combination checker does.
@@ -75,11 +75,59 @@ The length bytes agree with the byte counts (transaction 1 has 2 + 8 + 6 = 16 by
 
 ## 7. What a model must supply
 
-1. Identity word option type 3 on a two-channel DG5-2, so the firmware's table finds VOCs 0x5e-0x60 and the X module adds channel 0x5e (a VOC whose register 0x31 reads back what was written, [gvo-option.md](gvo-option.md)).
+1. Identity word option type 3 on a two-channel DG5-2. That alone gives the firmware its [channel records](#8-the-channel-and-the-requests-about-it) and the X module its channel 0x5e. A VOC whose register 0x31 reads back what was written also gets initialised, and a write to 0x60 should show in 0x5e's registers.
 2. Display-bus words 0x8400 and 0x6300 as read-write storage.
 3. A serial controller at 0xa000 and 0xa001 whose status reads "not busy, acknowledged" after each byte, or each byte times out after 30000 polls. `dgConfigureHDGVO` and the format-info sender test no byte's return value (read in full), so a failing bus slows the load by the timeouts and sleeps but does not stop it.
 4. An answer to the reply read only if a caller is modelled; none is held.
 5. The configuration record's option words, as the firmware builds them ([detection](#2-detection)): +24 = 3, +72 = 1 (bits 4-1 of `f9191002`), +76 = 2, +80 = 0. With +24 left 0, `gfxinfo` prints no option line although the identity word at +836 says TVO; with +76 left 0, the combination checker sees no option board. A GVO pipe has 6 at +24 and 3 at +76, and a pipe with no option has 7 and 0.
+
+## 8. The channel and the requests about it
+
+Read in `arm1.u` 6.5.30m: the option loop of `DoDGRqstFetal`, `dgIsVocPresent`, `dgMakeChannelFetal` and the handlers named below, and the part of `konal.so` that builds the TVO channel (0x14762c0-0x1476600).
+
+### What makes the channel exist
+
+**Established** (`DoDGRqstFetal`, 0x0c0090a8-0x0c00922c). For each table entry the firmware decides whether the id is expected (the board set is one of 1 to 6 and the identity word's option type is the entry's), then probes it. An expected TVO id gets a channel record whether or not its chip answers. A silent one only prints "Option voc %d not detected" and is not initialised (`dgMakeVocFetal` is skipped). No id depends on another, so nothing requires all three to answer. An id that answers without being expected also gets a record, with an "is present (non-standard dg config)" message, except on a board of option type 6 (GVO).
+
+**Established** (`dgIsVocPresent`, 0x0c010f6c). The probe is the same for every option chip: write id + 0x3e8 to register 0x31, write 0 to register 0x32, read register 0x31 and compare.
+
+### How many channels
+
+- **Established.** The firmware keeps three separate records, for 0x5e, 0x5f and 0x60, and each id answers requests on its own.
+- **Established** (`konal.so` 0x14762c0-0x1476410). The X server adds one channel, numbered after the display channels, with physical id 0x5e. It asks nothing about 0x5f or 0x60 there.
+- **Established.** 0x5f is driven with 0x5e: LoadFormat on 0x5e repeats itself for 0x5f, and EnableChannel and DisableChannel set or clear the enabled bit in 0x5f's record too.
+- **Established** (`dgGetWriteVoc`, 0x0c012190). The firmware maps 0x5e to 0x60 for register writes: EnableChannel and DisableChannel read VOC registers 0x01 and 0x06 from 0x5e and write the result to 0x60.
+- **Inferred.** 0x60 is a broadcast address that reaches both chips, as 0xe6 is for the [GVO](gvo-option.md). GetChannelConfig reads register 0x06 from 0x5e, so a model that keeps 0x60 separate would report the channel still off after EnableChannel.
+
+### GetChannelConfig and GetResize before a format load
+
+**Established** (0x0c00d354, 0x0c00fecc). Both handlers reply for any channel id, with a record or without. Neither waits for a format. GetResize has no test on the id.
+
+**Established.** The X server sends GetChannelConfig and then GetResize for 0x5e while it builds its screen record, and waits for a 76-byte reply of type 7 and a 72-byte reply of type 8 (`konal.so` 0x1476340-0x1476498). Whether a missing reply is what leaves an application's screen black is **unknown**; answering both and running it again would settle it.
+
+| Reply words | 0x5e after firmware start, nothing loaded | Rating |
+|---|---|---|
+| Config 0 | bit 0x1 present and 0x400 (a GVO id has 0x100 instead); 0x4 and 0x8 are bit 0 of VOC registers 0x06 and 0x44 | established |
+| Config 0, bits 0x4 and 0x8 | both clear: the chip was last written with 0 in bit 0 of both | inferred |
+| Config 1 and 17 (first name word, date) | 0 | established |
+| Config 2-16, 18 (rest of name, cursor priority) | 0, never written since start-up | inferred |
+| Resize 0-3 (input rectangle) | 0, never written | inferred |
+| Resize 4-7 | 0, 0, 1280, 1024 | established |
+| Resize 8-17 (placement and two control bits) | 0, never written | inferred |
+
+The record is built by the same routine as a GVO channel's, so only the 0x400 bit and whatever the two chips' registers hold set them apart. The X server's TVO routine stores config word 0 and tests only its bits 0x4 and 0x8, not the present bit. A combination stored in the display generator's memory [runs at start-up](display-channels.md#the-stored-combination-and-the-built-in-fallback) and could load a TVO format first; the built-in fallback does not.
+
+### The other channel requests
+
+**Established.** Requests 22, 23, 24, 31, 58 (GetVampire, the source channel) and 79 (Vampire) find the record the same way for every id, from one table indexed by the physical id; a TVO has no separate state. The differences are in what else they touch:
+
+| Request | Extra for 0x5e |
+|---|---|
+| 22 LoadFormat | repeats for 0x5f, sets the [pixel mux](#4-per-format-register-writes), and starts the [serial set-up](#5-the-serial-channel) when word 275 is set |
+| 23 EnableChannel | writes through 0x60, writes register 0x8a of 0x5f too, marks 0x5f enabled |
+| 24 DisableChannel | writes through 0x60, clears 0x5f's enabled bit |
+| 31 ChannelBlanking | stores the flag like any channel; touches hardware only after the serial set-up, with box command 0x9b |
+| 58, 79 | none; a fresh record names itself (0x5e) as its source |
 
 ## What stays open
 
@@ -90,4 +138,5 @@ The length bytes agree with the byte counts (transaction 1 has 2 + 8 + 6 = 16 by
 | Meaning of the pixel-mux low bits and of data format codes 3 to 9 | the GVO-like format table in the X module's data-format caller |
 | Whether the firmware and box accept a 625-line HD GVO load (the checker does not refuse it) | a trace of a 625-line load |
 | Who sends the reply request (no caller in any shipped X module or tool) | a caller in a program not held, a bus capture of the box, or a published box command description |
+| Whether 0x60 is a write-only broadcast address or a third chip | a netlist or board photograph of part 030-1511 |
 | Whether a TVO was ever sold for an Onyx2 IR2 pipe | the Onyx2 guides do not list it, though the combination checker does not refuse it (it refuses a TVO only on first-generation Onyx hosts); a capture or a price list would |
